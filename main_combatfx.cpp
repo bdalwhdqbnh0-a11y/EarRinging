@@ -358,35 +358,43 @@ static void AddTexture(void* dict, const std::string& name, const std::string& p
     LOGI("texture %-24s %dx%d -> %dx%d %s (stride %d)", key.c_str(), W, H, dw, dh, existing ? "replaced" : "added", stride);
 }
 
+static void LoadBlock(void* mgr, const FileEnt& fe, const std::vector<std::string>& lines)
+{
+    g_VF.lines = lines; g_VF.pos = 0;
+    std::string sysName;
+    for (auto& l : lines) if (l.compare(0, 6, "NAME: ") == 0) { sysName = l.substr(6); break; }
+    char tmp[256] = { 0 };
+    LOGI("loading system %s (%zu lines) from %s", sysName.c_str(), lines.size(), fe.folder.c_str());
+    g_LoadSysBP(mgr, tmp, (unsigned long)&g_VF);
+    char nm[128]; snprintf(nm, sizeof(nm), "%s", sysName.c_str());
+    void* bp = g_FindBP(mgr, nm);
+    LOGI("  -> %s, lines used %zu/%zu", bp ? "found in list" : "NOT FOUND in list", g_VF.pos, lines.size());
+    if (bp) ++g_SysOk; else ++g_SysFail;
+}
+
+// one file may hold several systems, each starting with an FX_SYSTEM_DATA: line
 static void LoadSystemFile(void* mgr, const FileEnt& fe)
 {
     std::vector<uint8_t> raw;
     if (!ReadFile(fe.path, raw)) { LOGE("system %s: cannot read file", fe.name.c_str()); ++g_SysFail; return; }
-    g_VF.lines.clear(); g_VF.pos = 0;
-    std::string cur; bool started = false; std::string sysName;
+    std::vector<std::string> blk; bool started = false; int blocks = 0; std::string cur;
     for (size_t i = 0; i <= raw.size(); ++i)
     {
         if (i == raw.size() || raw[i] == '\n')
         {
             if (!cur.empty() && cur.back() == '\r') cur.pop_back();
-            if (!started) { if (cur.compare(0, 15, "FX_SYSTEM_DATA:") == 0) started = true; }
-            else
+            if (cur.compare(0, 15, "FX_SYSTEM_DATA:") == 0)
             {
-                g_VF.lines.push_back(cur);
-                if (sysName.empty() && cur.compare(0, 6, "NAME: ") == 0) sysName = cur.substr(6);
+                if (started && !blk.empty()) { LoadBlock(mgr, fe, blk); ++blocks; }
+                blk.clear(); started = true;
             }
+            else if (started) blk.push_back(cur);
             cur.clear();
         }
         else cur.push_back((char)raw[i]);
     }
-    if (!started || g_VF.lines.empty()) { LOGE("system %s: no FX_SYSTEM_DATA header", fe.name.c_str()); ++g_SysFail; return; }
-    char tmp[256] = { 0 };
-    LOGI("loading system %s (%zu lines) from %s", sysName.c_str(), g_VF.lines.size(), fe.folder.c_str());
-    g_LoadSysBP(mgr, tmp, (unsigned long)&g_VF);
-    char nm[128]; snprintf(nm, sizeof(nm), "%s", sysName.c_str());
-    void* bp = g_FindBP(mgr, nm);
-    LOGI("  -> %s, lines used %zu/%zu", bp ? "found in list" : "NOT FOUND in list", g_VF.pos, g_VF.lines.size());
-    if (bp) ++g_SysOk; else ++g_SysFail;
+    if (started && !blk.empty()) { LoadBlock(mgr, fe, blk); ++blocks; }
+    if (!blocks) { LOGE("system %s: no FX_SYSTEM_DATA header", fe.name.c_str()); ++g_SysFail; }
 }
 
 static void LoadAll(void* mgr)
