@@ -111,7 +111,9 @@ template <class T> static bool Install(const char* sym, void* hook, T* orig)
 
 // ---------------------------------------------------------------- settings (CombatFX.ini)
 static int g_Enabled = 1, g_LoadTex = 1, g_LoadSys = 1, g_Override = 1, g_MaxTex = 256, g_PoolKB = 4096, g_SwapRB = 0;
-static std::string g_Skip; // comma separated folder-name prefixes to skip, lower case
+static std::string g_Skip;
+static std::string g_ExpMap = "0:explosion_grenade,1:explosion_molotov,2:explosion_rocket,3:explosion_rocket,6:explosion_satchel,8:explosion_grenadelauncher";
+static int g_ExpType = -1; // type of the explosion being created right now // comma separated folder-name prefixes to skip, lower case
 
 static void WriteIni(FILE* f)
 {
@@ -121,7 +123,9 @@ static void WriteIni(FILE* f)
                "; biggest texture side in pixels (256 default; use 128 if the game runs out of memory)\nMaxTextureSize=256\n"
                "; memory (KB) reserved for the new effects (the game has only 512 KB)\nPoolKB=4096\n"
                "; 1 = swap red and blue if the colours of the textures look wrong (orange fire looks blue)\nSwapRB=0\n"
-               "; folders whose name starts with one of these are skipped, e.g. Skip=gf_,tree_hit\nSkip=\n");
+               "; folders whose name starts with one of these are skipped, e.g. Skip=gf_,tree_hit\nSkip=\n"
+               "; which effect each explosion type uses (what IMFX does on PC): type:effect,type:effect  (types: 0 grenade, 1 molotov, 2 rocket, 3 weak rocket, 4 car, 5 quick car, 6 bomb/satchel, 7 aircraft, 8 tank grenade, 9 small, 10 tiny)\n"
+               "ExplosionMap=0:explosion_grenade,1:explosion_molotov,2:explosion_rocket,3:explosion_rocket,6:explosion_satchel,8:explosion_grenadelauncher\n");
 }
 static int ParseKV(const char* line, std::string& k, std::string& v)
 {
@@ -147,7 +151,7 @@ static void LoadConfig()
         int i = atoi(v.c_str());
         if (k == "Enabled") g_Enabled = i; else if (k == "LoadTextures") g_LoadTex = i; else if (k == "LoadSystems") g_LoadSys = i;
         else if (k == "OverrideTextures") g_Override = i; else if (k == "MaxTextureSize") g_MaxTex = i; else if (k == "PoolKB") g_PoolKB = i;
-        else if (k == "SwapRB") g_SwapRB = i; else if (k == "Skip") g_Skip = Lower(v);
+        else if (k == "SwapRB") g_SwapRB = i; else if (k == "Skip") g_Skip = Lower(v); else if (k == "ExplosionMap") g_ExpMap = v;
     }
     fclose(f);
     if (g_MaxTex < 16) g_MaxTex = 16; if (g_MaxTex > 1024) g_MaxTex = 1024;
@@ -447,6 +451,47 @@ static void LoadAll(void* mgr)
     TxdPop_();
 }
 
+
+struct CVec { float x, y, z; };
+static unsigned long long (*AddExplosion_orig)(void*, void*, int, CVec, unsigned, unsigned char, float, unsigned char) = nullptr;
+static unsigned long long AddExplosion_hook(void* victim, void* creator, int type, CVec pos, unsigned time, unsigned char sound, float shake, unsigned char vis)
+{
+    g_ExpType = type;
+    unsigned long long r = AddExplosion_orig(victim, creator, type, pos, time, sound, shake, vis);
+    g_ExpType = -1;
+    return r;
+}
+static void* (*CreateFx_orig)(void*, char*, void*, void*, unsigned char) = nullptr;
+static const char* MapExplosion(int type, char* outName, size_t n)
+{
+    std::string m = g_ExpMap; size_t p = 0;
+    while (p < m.size())
+    {
+        size_t q = m.find(',', p); if (q == std::string::npos) q = m.size();
+        std::string tok = m.substr(p, q - p); size_t c = tok.find(':');
+        if (c != std::string::npos && atoi(tok.c_str()) == type)
+        {
+            std::string nm = tok.substr(c + 1);
+            while (!nm.empty() && nm[0] == ' ') nm.erase(0, 1);
+            while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+            snprintf(outName, n, "%s", nm.c_str()); return outName;
+        }
+        p = q + 1;
+    }
+    return nullptr;
+}
+static int g_FxLogCount = 0;
+static void* CreateFx_hook(void* self, char* name, void* pos, void* mat, unsigned char flag)
+{
+    if (g_ExpType >= 0 && name && strncmp(name, "explosion_", 10) == 0)
+    {
+        char nn[96]; const char* to = MapExplosion(g_ExpType, nn, sizeof(nn));
+        if (g_FxLogCount < 60) { ++g_FxLogCount; LOGI("explosion type %d asked for '%s' -> %s", g_ExpType, name, to ? to : "(no change)"); }
+        if (to && g_FindBP(self, nn)) name = nn;
+    }
+    return CreateFx_orig(self, name, pos, mat, flag);
+}
+
 static bool LoadFxProject_hook(void* self, char* path)
 {
     bool r = LoadFxProject_orig(self, path);
@@ -483,5 +528,7 @@ extern "C" __attribute__((visibility("default"))) void OnModLoad()
     if (!g_LoadSysBP || !g_FindBP || !RwRasterCreate_ || !RwRasterLock_ || !RwRasterUnlock_ || !RwTextureCreate_ || !RwTextureSetName_ || !RwTexDictAdd_ || !RwTexDictCur_ || !RwTexDictFind_ || !TxdPush_ || !TxdSet_ || !TxdPop_)
     { LOGE("required symbols are missing - CombatFX is off"); return; }
     if (!Install("_Z8ReadLineyPci", (void*)ReadLine_hook, &ReadLine_orig)) return;
+    Install("_ZN10CExplosion12AddExplosionEP7CEntityS1_14eExplosionType7CVectorjhfh", (void*)AddExplosion_hook, &AddExplosion_orig);
+    Install("_ZN11FxManager_c14CreateFxSystemEPcP5RwV3dP11RwMatrixTagh", (void*)CreateFx_hook, &CreateFx_orig);
     Install("_ZN11FxManager_c13LoadFxProjectEPc", (void*)LoadFxProject_hook, &LoadFxProject_orig);
 }
