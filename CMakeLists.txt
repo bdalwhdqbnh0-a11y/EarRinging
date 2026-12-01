@@ -62,3 +62,10 @@ target_include_directories(WeaponChange PRIVATE
     ${CMAKE_SOURCE_DIR}/include)
 target_compile_options(WeaponChange PRIVATE -O2 -Wno-unused-function)
 target_link_libraries(WeaponChange log dl m)
+
+# --- CombatFX (Combat FX Upgrade particle effects) ---
+add_library(CombatFX SHARED main_combatfx.cpp ${AML_SOURCES})
+target_include_directories(CombatFX PRIVATE
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_options(CombatFX PRIVATE -O2 -Wno-unused-function)
+target_link_libraries(CombatFX log dl m z)
