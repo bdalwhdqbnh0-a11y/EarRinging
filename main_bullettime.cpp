@@ -594,7 +594,7 @@ static int   g_DS = DS_NONE;
 static long long g_DStart = 0, g_DLand = 0, g_NextFire = 0;
 static float g_DHv[2] = {0, 0}, g_DAim[3] = {0, 1, 0};
 static int   g_DAnim = 0, g_DShots = 0, g_DBlendTried = 0;
-static bool g_AbOn = false; static float g_AbW[3] = {1, 0, 0}; static long long g_AbLast = 0;   // body follows where the camera looks (weights of the fwd / left / right dive clips)
+static bool g_AbOn = false; static float g_AbW[4] = {1, 0, 0, 0}; static long long g_AbLast = 0;   // body follows where the camera looks (weights of the fwd / left / right dive clips)
 static void* g_DAssoc = nullptr;
 static std::atomic<int> g_DiveTouch{0};
 
@@ -743,24 +743,26 @@ static void StartDive(void* ped)
          mv[0], mv[1], mv[2], PedPos(ped)[0], PedPos(ped)[1], PedPos(ped)[2]);
 }
 
-// ---- AimBlend: in the air the body is a smooth mix of the forward / left / right dive clips by where the camera looks relative to the flight
-// (the original mod's "AimBlend"); the three clips are played together with weights that follow the camera at AimBlendRate (weight per second)
-static const int kAbDir[3] = { 0, 2, 3 };
-static int AbIdx(int dir) { return dir == 0 ? 0 : dir == 2 ? 1 : dir == 3 ? 2 : -1; }
+// ---- AimBlend: the body is a smooth mix of the forward / left / right / backward dive clips by where the camera looks relative to the flight
+// (the original mod's "AimBlend"), in the air and while lying: the four clips play together with weights that follow the camera at AimBlendRate
+// (weight per second). When the get-up starts the weights return to the clip the dive started with, so the get-up is that clip's.
+static const int kAbDir[4] = { 0, 2, 3, 1 };                      // fwd, left, right, bkw (clip direction numbers)
+static const float kAbCtr[4] = { 0.f, -90.f, 90.f, 180.f };        // the camera-relative flight angle each clip belongs to
+static int AbIdx(int dir) { return dir == 0 ? 0 : dir == 2 ? 1 : dir == 3 ? 2 : dir == 1 ? 3 : -1; }
 static void* AbHier(int i) { int var = g_DAnim % 3; int d = kAbDir[i]; return g_DiveHier[d * 3 + var] ? g_DiveHier[d * 3 + var] : g_DiveHier[d * 3]; }
 static bool AbIs(void* a)
 {
     if (!g_AbOn) return false;
     void* h = *(void**)((uint8_t*)a + 0x28);
-    for (int i = 0; i < 3; ++i) if (h && h == AbHier(i)) return true;
+    for (int i = 0; i < 4; ++i) if (h && h == AbHier(i)) return true;
     return false;
 }
 static void AbStop(void* ped, const char* why)
 {
     if (!g_AbOn) return;
     int mi = AbIdx(g_CurDir);
-    for (int i = 0; i < 3; ++i) { if (i == mi) continue; void* a = FindAssocByHier(ped, AbHier(i)); if (a) *(float*)((uint8_t*)a + 0x34) = -8.f; }
-    g_AbOn = false; g_AbW[0] = 1.f; g_AbW[1] = g_AbW[2] = 0.f;
+    for (int i = 0; i < 4; ++i) { if (i == mi) continue; void* a = FindAssocByHier(ped, AbHier(i)); if (a) *(float*)((uint8_t*)a + 0x34) = -8.f; }
+    g_AbOn = false; for (int i = 0; i < 4; ++i) g_AbW[i] = 0.f; g_AbW[0] = 1.f;
     LOGI("aimblend: off (%s)", why);
 }
 static void AbTick(void* ped, void* mine, long long now, bool landing)
@@ -768,25 +770,31 @@ static void AbTick(void* ped, void* mine, long long now, bool landing)
     int mi = AbIdx(g_CurDir);
     if (!mine || mi < 0 || !g_Blend) return;
     void* clump = *(void**)((uint8_t*)ped + 0x20); if (!clump) return;
-    float tw[3] = { 0, 0, 0 }; tw[mi] = 1.f; float a = 0.f;
-    if (!landing)
-    {
-        float ax = g_DAim[0], ay = g_DAim[1], al = sqrtf(ax * ax + ay * ay), hl = sqrtf(g_DHv[0] * g_DHv[0] + g_DHv[1] * g_DHv[1]);
-        if (al > 0.2f && hl > 1e-5f)
-        {
-            ax /= al; ay /= al; float hx = g_DHv[0] / hl, hy = g_DHv[1] / hl;
-            a = atan2f(hx * ay - hy * ax, hx * ax + hy * ay) * 57.29578f;       // 0 flying forward of the camera, +90 to its right, -90 to its left
-            float u = fminf(fabsf(a) / 90.f, 1.f); tw[0] = 1.f - u; tw[1] = tw[2] = 0.f; if (a < 0.f) tw[1] = u; else tw[2] = u;
-        }
-    }
-    if (!g_AbOn) { g_AbOn = true; for (int i = 0; i < 3; ++i) g_AbW[i] = (i == mi) ? 1.f : 0.f; g_AbLast = now; LOGI("aimblend: on (main clip %d)", g_DAnim); }
-    float dt = (now - g_AbLast) / 1000.f; g_AbLast = now; if (dt > 0.1f) dt = 0.1f; if (dt < 0.f) dt = 0.f;
-    float sum = 0.f;
-    for (int i = 0; i < 3; ++i) { float d = tw[i] - g_AbW[i], st = g_AbRate * dt; g_AbW[i] += d > st ? st : (d < -st ? -st : d); if (g_AbW[i] < 0.f) g_AbW[i] = 0.f; sum += g_AbW[i]; }
-    if (sum > 1e-4f) for (int i = 0; i < 3; ++i) g_AbW[i] /= sum; else g_AbW[mi] = 1.f;
     float mt = *(float*)((uint8_t*)mine + 0x38), msp = *(float*)((uint8_t*)mine + 0x3C);
     void* mh = *(void**)((uint8_t*)mine + 0x28); float mdur = mh ? *(float*)((uint8_t*)mh + 0x18) : 0.f;
-    for (int i = 0; i < 3; ++i)
+    bool getup = false;
+    if (landing) { float tG = g_RootTab[g_DAnim].tG; getup = (tG > 0.1f && mt >= tG - 0.05f) || (mdur > 0.5f && mt >= mdur - 0.7f); }
+    float tw[4] = { 0, 0, 0, 0 }; tw[mi] = 1.f; float a = 0.f;
+    if (!getup)
+    {
+        static float fh[2] = { 0.f, 0.f };                                      // the flight direction, kept from the air for the ground (the slide fades to nothing)
+        float ax = g_DAim[0], ay = g_DAim[1], al = sqrtf(ax * ax + ay * ay), hl = sqrtf(g_DHv[0] * g_DHv[0] + g_DHv[1] * g_DHv[1]);
+        if (!landing && hl > 1e-4f) { fh[0] = g_DHv[0] / hl; fh[1] = g_DHv[1] / hl; }
+        if (al > 0.2f && (fh[0] != 0.f || fh[1] != 0.f))
+        {
+            ax /= al; ay /= al; float hx = fh[0], hy = fh[1];
+            a = atan2f(hx * ay - hy * ax, hx * ax + hy * ay) * 57.29578f;       // 0 flying forward of the camera, +90 to its right, -90 to its left, 180 backwards
+            float sum = 0.f;
+            for (int i = 0; i < 4; ++i) { float d = fabsf(a - kAbCtr[i]); if (d > 180.f) d = 360.f - d; if (i == 3) { d = 180.f - fabsf(a); } tw[i] = fmaxf(0.f, 1.f - d / 90.f); sum += tw[i]; }
+            if (sum > 1e-3f) for (int i = 0; i < 4; ++i) tw[i] /= sum; else { for (int i = 0; i < 4; ++i) tw[i] = 0.f; tw[mi] = 1.f; }
+        }
+    }
+    if (!g_AbOn) { g_AbOn = true; for (int i = 0; i < 4; ++i) g_AbW[i] = (i == mi) ? 1.f : 0.f; g_AbLast = now; LOGI("aimblend: on (main clip %d)", g_DAnim); }
+    float dt = (now - g_AbLast) / 1000.f; g_AbLast = now; if (dt > 0.1f) dt = 0.1f; if (dt < 0.f) dt = 0.f;
+    float sum = 0.f;
+    for (int i = 0; i < 4; ++i) { float d = tw[i] - g_AbW[i], st = g_AbRate * dt; g_AbW[i] += d > st ? st : (d < -st ? -st : d); if (g_AbW[i] < 0.f) g_AbW[i] = 0.f; sum += g_AbW[i]; }
+    if (sum > 1e-4f) for (int i = 0; i < 4; ++i) g_AbW[i] /= sum; else g_AbW[mi] = 1.f;
+    for (int i = 0; i < 4; ++i)
     {
         void* as = (i == mi) ? mine : FindAssocByHier(ped, AbHier(i));
         if (!as && i != mi && (g_AbW[i] > 0.01f || tw[i] > 0.01f))
@@ -803,8 +811,8 @@ static void AbTick(void* ped, void* mine, long long now, bool landing)
             *(float*)((uint8_t*)as + 0x38) = (mdur > 0.2f && d > 0.2f) ? mt * d / mdur : mt; *(float*)((uint8_t*)as + 0x3C) = msp;
         }
     }
-    static long long lg = 0; if (now - lg > 400) { lg = now; LOGI("aimblend: angle %.0f weights fwd %.2f left %.2f right %.2f%s", a, g_AbW[0], g_AbW[1], g_AbW[2], landing ? " (landing)" : ""); }
-    if (landing && g_AbW[mi] > 0.995f) AbStop(ped, "back to the main clip");
+    static long long lg = 0; if (now - lg > 400) { lg = now; LOGI("aimblend: angle %.0f weights fwd %.2f left %.2f right %.2f back %.2f%s%s", a, g_AbW[0], g_AbW[1], g_AbW[2], g_AbW[3], landing ? " (ground)" : "", getup ? " (get-up)" : ""); }
+    if (getup && g_AbW[mi] > 0.995f) AbStop(ped, "get-up: back to the main clip");
 }
 static void EndDive(void* ped, const char* why)
 {
@@ -1007,7 +1015,7 @@ static void DiveTick(void* ped, long long now)
     float steps = (gnow - g_DLastG) / 20.f; g_DLastG = gnow;
     if (g_Scale < 0.999f) steps *= fminf((g_DS == DS_FLY ? g_DiveCJ / g_AirStretch : g_DiveCJ) / g_Scale, 6.f);       // CJ's own clock runs faster than the slowed world (same factor as his animation)          // game time steps (1 step = 1/50 s, already slowed by the time scale)
     if (steps < 0.f || steps > 6.f) steps = 0.f;
-    if (g_AimBlend && g_CurDir != 1 && ((g_DS == DS_FLY && el > 250) || (g_DS == DS_LAND && g_AbOn))) AbTick(ped, mine, now, g_DS == DS_LAND);
+    if (g_AimBlend && ((g_DS == DS_FLY && el > 250) || (g_DS == DS_LAND && g_AbOn))) AbTick(ped, mine, now, g_DS == DS_LAND);
     if (g_DS == DS_FLY && g_CamAnim && !g_AimBlend && el > 150 && g_SwCount < g_AirSwitchMax)
     {   // the animation follows the camera: it depends on where CJ is flying relative to where the camera / aim looks
         // (at most g_AirSwitchMax switches per dive and only when the new direction held for 200 ms: auto-aim target changes used to flip it back and forth = the clip replayed)
