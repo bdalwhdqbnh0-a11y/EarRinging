@@ -207,6 +207,7 @@ static int   g_Dive = 1, g_DiveNeedBT = 1, g_AirAim = 1, g_AirFire = 1, g_DiveLo
 static float g_DiveUp = 0.075f, g_DiveSpeed = 0.11f;      // game units per time step (1 step = 1/50 s): 3.75 and 5.5 m/s
 static float g_DiveZone[4] = { 0, 0, 0, 0 };              // optional touch zone that starts a dive (disabled when empty)
 static int   g_DiveFlags = 0, g_FireGapMs = 220;
+static int   g_AimBlend = 1; static float g_AbRate = 4.f;   // AimBlend: the body follows the camera in the air
 static float g_DiveAnimBlend = 25.f, g_LandSlide = 0.35f, g_DiveVol = 0.6f;
 static int   g_DiveMaxMs = 14000;
 static float g_LandWorld = 1.0f, g_AirStretch = 2.8f, g_AirDist = 10.0f, g_SwipeSens = 2.4f; static long long g_JumpLeadMs = 220;
@@ -593,7 +594,7 @@ static int   g_DS = DS_NONE;
 static long long g_DStart = 0, g_DLand = 0, g_NextFire = 0;
 static float g_DHv[2] = {0, 0}, g_DAim[3] = {0, 1, 0};
 static int   g_DAnim = 0, g_DShots = 0, g_DBlendTried = 0;
-static int   g_AimBlend = 1; static float g_AbRate = 4.f; static bool g_AbOn = false; static float g_AbW[3] = {1, 0, 0}; static long long g_AbLast = 0;   // body follows where the camera looks (weights of the fwd / left / right dive clips)
+static bool g_AbOn = false; static float g_AbW[3] = {1, 0, 0}; static long long g_AbLast = 0;   // body follows where the camera looks (weights of the fwd / left / right dive clips)
 static void* g_DAssoc = nullptr;
 static std::atomic<int> g_DiveTouch{0};
 
