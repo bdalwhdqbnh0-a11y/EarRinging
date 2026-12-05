@@ -83,6 +83,18 @@ jobs:
           name: CombatFX-arm64
           path: build/libCombatFX.so
 
+      - name: Upload RealVision
+        uses: actions/upload-artifact@v4
+        with:
+          name: RealVision-arm64
+          path: build/libRealVision.so
+
+      - name: Upload ENBLook
+        uses: actions/upload-artifact@v4
+        with:
+          name: ENBLook-arm64
+          path: build/libENBLook.so
+
       - name: Publish download link (release "latest")
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
@@ -100,3 +112,5 @@ jobs:
             build/libBulletTime.so
             build/libWeaponChange.so
             build/libCombatFX.so
+            build/libRealVision.so
+            build/libENBLook.so
