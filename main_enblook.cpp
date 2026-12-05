@@ -199,8 +199,15 @@ GLF(void, p_glGetVertexAttribPointerv, (GLuint, GLenum, void**))
 GLF(void, p_glDrawArrays, (GLenum, GLint, GLsizei))
 GLF(GLenum, p_glGetError, ())
 
+typedef void* EGLDisplay_; typedef void* EGLSurface_;
+static EGLDisplay_ (*p_eglGetCurrentDisplay)() = nullptr;
+static EGLSurface_ (*p_eglGetCurrentSurface)(int) = nullptr;
+static unsigned (*p_eglQuerySurface)(EGLDisplay_, EGLSurface_, int, int*) = nullptr;
 static bool LoadGL()
 {
+    void* he = dlopen("libEGL.so", RTLD_NOW);
+    if (he) { *(void**)&p_eglGetCurrentDisplay = dlsym(he, "eglGetCurrentDisplay"); *(void**)&p_eglGetCurrentSurface = dlsym(he, "eglGetCurrentSurface"); *(void**)&p_eglQuerySurface = dlsym(he, "eglQuerySurface"); }
+    if (!p_eglQuerySurface || !p_eglGetCurrentSurface || !p_eglGetCurrentDisplay) LOGE("EGL functions not found - the viewport size will be used");
     void* h = dlopen("libGLESv2.so", RTLD_NOW);
     if (!h) { LOGE("libGLESv2.so not found"); return false; }
     bool ok = true;
@@ -316,8 +323,18 @@ static bool BuildProgram()
 static void (*Swap_orig)() = nullptr;
 static void Pass()
 {
+    GLint fb0 = 0; p_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb0);
+    if (fb0 != 0) { static int n = 0; if (n < 5) { ++n; LOGI("frame skipped: framebuffer %d is bound at swap time", fb0); } return; }   // only the real screen is processed
     GLint vp[4]; p_glGetIntegerv(GL_VIEWPORT, vp);
     int w = vp[2], h = vp[3];
+    if (p_eglQuerySurface)
+    {
+        EGLDisplay_ d = p_eglGetCurrentDisplay(); EGLSurface_ sf = p_eglGetCurrentSurface(0x3059 /* EGL_DRAW */);
+        int sw = 0, sh = 0;
+        if (d && sf && p_eglQuerySurface(d, sf, 0x3057 /* EGL_WIDTH */, &sw) && p_eglQuerySurface(d, sf, 0x3056 /* EGL_HEIGHT */, &sh) && sw > 64 && sh > 64) { w = sw; h = sh; }
+    }
+    int gvp[4] = { vp[0], vp[1], vp[2], vp[3] };
+    vp[0] = 0; vp[1] = 0;
     if (w < 64 || h < 64) return;
     if (!g_Prog && !BuildProgram()) { g_Failed = true; return; }
 
@@ -353,7 +370,9 @@ static void Pass()
     p_glUniform1i(g_uT, 0); p_glUniform2f(g_uPx, 1.f / w, 1.f / h);
     p_glUniform4f(g_uP0, g_Bloom, g_Thr, g_Rad, g_Sharp); p_glUniform4f(g_uP1, g_Expo, g_Contrast, g_Sat, g_Vig); p_glUniform3f(g_uTint, g_TintR, g_TintG, g_TintB);
     p_glEnableVertexAttribArray(0); p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
+    p_glViewport(0, 0, w, h);
     p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    p_glViewport(gvp[0], gvp[1], gvp[2], gvp[3]);
 
     // ---- put the game's state back
     p_glBindBuffer(GL_ARRAY_BUFFER, (GLuint)aBuf);
