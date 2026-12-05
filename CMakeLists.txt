@@ -70,16 +70,28 @@ target_include_directories(CombatFX PRIVATE
 target_compile_options(CombatFX PRIVATE -O2 -Wno-unused-function)
 target_link_libraries(CombatFX log dl m z)
 
-# --- RealVision (timecyc.dat colours of the PC mod Real Vision) ---
-add_library(RealVision SHARED main_realvision.cpp ${AML_SOURCES})
-target_include_directories(RealVision PRIVATE
-    ${CMAKE_SOURCE_DIR}/include)
-target_compile_options(RealVision PRIVATE -O2 -Wno-unused-function)
-target_link_libraries(RealVision log dl m)
+# --- RealVision (timecyc.dat colours of the PC mod Real Vision) - built only if its source file is in the repository ---
+if(EXISTS ${CMAKE_SOURCE_DIR}/main_realvision.cpp)
+  add_library(RealVision SHARED main_realvision.cpp ${AML_SOURCES})
+  target_include_directories(RealVision PRIVATE ${CMAKE_SOURCE_DIR}/include)
+  target_compile_options(RealVision PRIVATE -O2 -Wno-unused-function)
+  target_link_libraries(RealVision log dl m)
+else()
+  message(STATUS "main_realvision.cpp not found - RealVision skipped")
+endif()
 
-# --- ENBLook (post-process: bloom, sharpen, colour grade, vignette) ---
-add_library(ENBLook SHARED main_enblook.cpp ${AML_SOURCES})
-target_include_directories(ENBLook PRIVATE
-    ${CMAKE_SOURCE_DIR}/include)
-target_compile_options(ENBLook PRIVATE -O2 -Wno-unused-function)
-target_link_libraries(ENBLook log dl m)
+# --- ENBLook (post-process: bloom, sharpen, colour grade, vignette) - accepts main_enblook.cpp or main_enbook.cpp ---
+set(ENBLOOK_SRC "")
+if(EXISTS ${CMAKE_SOURCE_DIR}/main_enblook.cpp)
+  set(ENBLOOK_SRC main_enblook.cpp)
+elseif(EXISTS ${CMAKE_SOURCE_DIR}/main_enbook.cpp)
+  set(ENBLOOK_SRC main_enbook.cpp)
+endif()
+if(ENBLOOK_SRC)
+  add_library(ENBLook SHARED ${ENBLOOK_SRC} ${AML_SOURCES})
+  target_include_directories(ENBLook PRIVATE ${CMAKE_SOURCE_DIR}/include)
+  target_compile_options(ENBLook PRIVATE -O2 -Wno-unused-function)
+  target_link_libraries(ENBLook log dl m)
+else()
+  message(STATUS "ENBLook source not found - ENBLook skipped")
+endif()
