@@ -69,3 +69,17 @@ target_include_directories(CombatFX PRIVATE
     ${CMAKE_SOURCE_DIR}/include)
 target_compile_options(CombatFX PRIVATE -O2 -Wno-unused-function)
 target_link_libraries(CombatFX log dl m z)
+
+# --- RealVision (timecyc.dat colours of the PC mod Real Vision) ---
+add_library(RealVision SHARED main_realvision.cpp ${AML_SOURCES})
+target_include_directories(RealVision PRIVATE
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_options(RealVision PRIVATE -O2 -Wno-unused-function)
+target_link_libraries(RealVision log dl m)
+
+# --- ENBLook (post-process: bloom, sharpen, colour grade, vignette) ---
+add_library(ENBLook SHARED main_enblook.cpp ${AML_SOURCES})
+target_include_directories(ENBLook PRIVATE
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_options(ENBLook PRIVATE -O2 -Wno-unused-function)
+target_link_libraries(ENBLook log dl m)
