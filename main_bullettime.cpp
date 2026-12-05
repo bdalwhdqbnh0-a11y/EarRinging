@@ -207,7 +207,7 @@ static int   g_Dive = 1, g_DiveNeedBT = 1, g_AirAim = 1, g_AirFire = 1, g_DiveLo
 static float g_DiveUp = 0.075f, g_DiveSpeed = 0.11f;      // game units per time step (1 step = 1/50 s): 3.75 and 5.5 m/s
 static float g_DiveZone[4] = { 0, 0, 0, 0 };              // optional touch zone that starts a dive (disabled when empty)
 static int   g_DiveFlags = 0, g_FireGapMs = 220;
-static int   g_AimBlend = 1; static float g_AbRate = 4.f;   // AimBlend: the body follows the camera in the air
+static int   g_AimBlend = 1; static float g_AbRate = 4.f; static float g_AbMax = 0.4f;   // AimBlend: the body follows the camera in the air
 static float g_DiveAnimBlend = 25.f, g_LandSlide = 0.35f, g_DiveVol = 0.6f;
 static int   g_DiveMaxMs = 14000;
 static float g_LandWorld = 1.0f, g_AirStretch = 2.8f, g_AirDist = 10.0f, g_SwipeSens = 2.4f; static long long g_JumpLeadMs = 220;
@@ -293,6 +293,7 @@ static void LoadConfig()
         else if (!strcasecmp(k, "DiveAnimBlend")) g_DiveAnimBlend = (float)atof(v);
         else if (!strcasecmp(k, "AimBlend")) g_AimBlend = atoi(v);
         else if (!strcasecmp(k, "AimBlendRate")) g_AbRate = fmaxf(0.5f, (float)atof(v));
+        else if (!strcasecmp(k, "AimBlendMax")) g_AbMax = fminf(1.f, fmaxf(0.f, (float)atof(v)));
         else if (!strcasecmp(k, "LandSlide")) g_LandSlide = (float)atof(v);
         else if (!strcasecmp(k, "DiveVolume")) g_DiveVol = (float)atof(v);
         else if (!strcasecmp(k, "DiveAirDistance")) g_AirDist = fminf(15.f, fmaxf(1.f, (float)atof(v)));
@@ -787,6 +788,12 @@ static void AbTick(void* ped, void* mine, long long now, bool landing)
             float sum = 0.f;
             for (int i = 0; i < 4; ++i) { float d = fabsf(a - kAbCtr[i]); if (d > 180.f) d = 360.f - d; if (i == 3) { d = 180.f - fabsf(a); } tw[i] = fmaxf(0.f, 1.f - d / 90.f); sum += tw[i]; }
             if (sum > 1e-3f) for (int i = 0; i < 4; ++i) tw[i] /= sum; else { for (int i = 0; i < 4; ++i) tw[i] = 0.f; tw[mi] = 1.f; }
+            // only the two clips next to the camera angle count, and the clips other than the main one share at most AimBlendMax of the body
+            { int b1 = 0; for (int i = 1; i < 4; ++i) if (tw[i] > tw[b1]) b1 = i; int b2 = -1; for (int i = 0; i < 4; ++i) if (i != b1 && (b2 < 0 || tw[i] > tw[b2])) b2 = i;
+              for (int i = 0; i < 4; ++i) if (i != b1 && i != b2) tw[i] = 0.f;
+              float o = 0.f; for (int i = 0; i < 4; ++i) if (i != mi) o += tw[i];
+              if (o > g_AbMax) { float k = g_AbMax / o; for (int i = 0; i < 4; ++i) if (i != mi) tw[i] *= k; }
+              float t2 = 0.f; for (int i = 0; i < 4; ++i) if (i != mi) t2 += tw[i]; tw[mi] = 1.f - t2; }
         }
     }
     if (!g_AbOn) { g_AbOn = true; for (int i = 0; i < 4; ++i) g_AbW[i] = (i == mi) ? 1.f : 0.f; g_AbLast = now; LOGI("aimblend: on (main clip %d)", g_DAnim); }
