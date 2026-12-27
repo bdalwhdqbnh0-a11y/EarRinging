@@ -634,8 +634,27 @@ static bool IsPlayerClump(void* clump)
     return false;
 }
 
+// Crash guard: the game sometimes asks for an animation of a group that does not exist (a weapon with a broken animation group,
+// seen as group 139 / id 224 in CTaskSimpleUseGun::StartAnim). The original function then reads garbage and the game closes.
+// Such a request is answered with "no animation" (null), which the game's gun task handles.
+static int*  g_NumAnimGroups = nullptr;
+static void** g_AnimGroupsPtr = nullptr;
+static void* (*g_GroupGetAnim)(void*, unsigned) = nullptr;
+static bool AnimRequestIsSafe(int group, int id)
+{
+    if (!g_NumAnimGroups || !g_AnimGroupsPtr || !g_GroupGetAnim) return true;
+    int n = *g_NumAnimGroups;
+    if (group < 0 || group >= n || !*g_AnimGroupsPtr) return false;
+    void* r = g_GroupGetAnim((char*)*g_AnimGroupsPtr + (size_t)group * 32, (unsigned)id);
+    return (uintptr_t)r > 0x100000;
+}
 static void* BlendId_hook(void* clump, int group, int id, float blend)
 {
+    if (!clump || !AnimRequestIsSafe(group, id))
+    {
+        static int n = 0; if (n < 20) { ++n; LOGI("BlendAnimation guard: bad request group=%d id=%d (groups known: %d) - refused instead of crashing", group, id, g_NumAnimGroups ? *g_NumAnimGroups : -1); }
+        return nullptr;
+    }
     if (g_DeathId.load() == id && g_DeathGroup.load() == group && NowMs() < g_DeathExpire.load() && g_BlendHierOrig)
     {
         const char* pre; int cnt;
@@ -838,6 +857,10 @@ extern "C" __attribute__((visibility("default"))) void OnModLoad()
         uintptr_t bHier = ResolveExact("_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif");
         LOGI("BlendAnimation id=%p hier=%p", (void*)bId, (void*)bHier);
         g_BlendHierOrig = (BlendAnimHier_t)bHier;
+        g_NumAnimGroups = (int*)ResolveExact("_ZN12CAnimManager26ms_numAnimAssocDefinitionsE");
+        g_AnimGroupsPtr = (void**)ResolveExact("_ZN12CAnimManager19ms_aAnimAssocGroupsE");
+        g_GroupGetAnim = (void* (*)(void*, unsigned))ResolveExact("_ZN20CAnimBlendAssocGroup12GetAnimationEj");
+        LOGI("anim guard: groups=%p array=%p getanim=%p", (void*)g_NumAnimGroups, (void*)g_AnimGroupsPtr, (void*)g_GroupGetAnim);
         g_FindPlayerPed = ResolveExact("_Z13FindPlayerPedi");
         LOGI("FindPlayerPed=%p", (void*)g_FindPlayerPed);
         if (bId && bHier) aml->Hook((void*)bId, (void*)BlendId_hook, (void**)&g_BlendIdOrig);
