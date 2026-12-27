@@ -115,17 +115,11 @@ static int  g_AkOffset = 0x1c;    // byte offset in CWeaponInfo of the anim grou
 static std::string g_AkGroup = "ar15", g_AkGroupPoor = "ar15bad";
 static std::string g_Template = "rifle", g_TemplateBad = "riflebad";   // vanilla groups whose descriptor table we copy
 static int  g_AkType = 30;
-static std::string g_AnimGrp[64], g_AnimGrpPoor[64];   // per weapon type: ini Anim<type>=group[,poorGroup]
-static bool g_AnimAny = false;
-static std::vector<std::pair<std::string, std::string>> g_GroupTemplate;   // ini: Template.<group>=<vanilla group whose descriptor table is copied>
-static bool Wanted(const std::vector<std::string>& l, const char* n);
 // settings (SanVive.ini)
 static int   g_Animate = 1;
 static float g_ReloadMs = 1000.f;                    // used only when the real reload time can't be read
 static float g_ReloadSpeed = 0.6f;                  // reload animation speed (1 = normal, lower = slower)
 static int   g_ExtendReload = 1;                     // keep the reload state alive for the slowed animation
-static float g_TimeT[64][5];   // per-weapon-type overrides (ini MagOut1<type>, MagOut2<type>, MagIn1<type>, MagIn2<type>, BoltAt<type>); 0 = use the default
-static float g_eMO1 = 0.12f, g_eMO2 = 0.26f, g_eMI1 = 0.42f, g_eMI2 = 0.92f, g_eBoltAt = 0.90f;   // timings in effect for the weapon in hand
 static float g_MagOut1 = 0.12f, g_MagOut2 = 0.26f;   // magazine slides out of the gun (progress 0..1)
 static float g_MagIn1 = 0.42f, g_MagIn2 = 0.92f;     // new magazine slides in
 static float g_MagDrop = 0.30f; static float g_MagDropT[64] = {0}, g_MagDropEff = 0.30f;   // per-weapon (ini MagDrop<type>=)                      // how far the magazine slides down before it is released
@@ -141,8 +135,6 @@ static float g_BoltDirT[64][3]; static bool g_BoltDirHas[64] = {false}; static c
 static float g_BoltBackT[64] = {0}, g_BoltBackCur = 0;   // per-weapon-type bolt travel (ini BoltBack<type>=)
 static std::vector<int> g_LockTypes = { 22, 23, 24 };      // weapons whose slide stays back when the magazine is empty
 static bool g_LockCur = false;
-static float g_LatchAngle = 25.f;   // sawn-off top lever: swing around its vertical pivot (degrees, + = tail to the right)
-static float g_BarrelAngle = 40.f, g_BarrelOpen1 = 0.08f, g_BarrelOpen2 = 0.20f, g_BarrelClose1 = 0.60f, g_BarrelClose2 = 0.76f;   // break-action shotgun: barrels hinge open during the reload
 static float g_LeverAngle = 30.f, g_HammerAngle = 50.f;   // lever-action rifle: lever / hammer swing (degrees)
 static float g_BoltAtPartial = 0.76f;   // when the old magazine still had rounds, the game ends the reload early, so the slide moves sooner
 static float g_EffSpeed = 0.6f; static int g_EffExtend = 1;   // reload slow-down actually used for the weapon in hand
@@ -194,26 +186,10 @@ static void LoadConfig()
         else if (!strcmp(k, "FpsYaw")) g_FpsYaw = (float)atof(v);
         else if (!strcmp(k, "FpsPitch")) g_FpsPitch = (float)atof(v);
         else if (!strcmp(k, "FpsHideArms")) g_FpsHide = atoi(v);
-        else if (!strncmp(k, "Anim", 4) && k[4] >= '0' && k[4] <= '9')       // Anim30=aug  or  Anim31=ar15,ar15bad
-        {
-            int t = atoi(k + 4); std::vector<std::string> l; SplitList(v, l);
-            if (t >= 0 && t < 64 && !l.empty())
-            {
-                g_AnimGrp[t] = l[0]; g_AnimGrpPoor[t] = l.size() > 1 ? l[1] : l[0]; g_AnimAny = true;
-                for (auto& gname : l)
-                {
-                    if (!Wanted(g_Groups, gname.c_str())) g_Groups.push_back(gname);
-                    std::string blk = gname; size_t n = blk.size();
-                    if (n > 3 && !strcasecmp(blk.c_str() + n - 3, "bad")) blk.resize(n - 3);
-                    if (!Wanted(g_Blocks, blk.c_str())) g_Blocks.push_back(blk);
-                }
-            }
-        }
         else if (!strcmp(k, "AkAnim")) g_AkAnim = atoi(v);
         else if (!strcmp(k, "AkOffset")) { int o = atoi(v); if (o > 0) g_AkOffset = o; }
         else if (!strcmp(k, "AkType")) g_AkType = atoi(v);
         else if (!strcmp(k, "AkGroup")) { std::vector<std::string> t; SplitList(v, t); if (!t.empty()) g_AkGroup = t[0]; }
-        else if (!strncmp(k, "Template.", 9)) { std::vector<std::string> t; SplitList(v, t); if (!t.empty()) g_GroupTemplate.push_back({ std::string(k + 9), t[0] }); }
         else if (!strcmp(k, "Template")) { std::vector<std::string> t; SplitList(v, t); if (!t.empty()) g_Template = t[0]; }
         else if (!strcmp(k, "TemplateBad")) { std::vector<std::string> t; SplitList(v, t); if (!t.empty()) g_TemplateBad = t[0]; }
         else if (!strcmp(k, "Animate")) g_Animate = atoi(v);
@@ -244,24 +220,12 @@ static void LoadConfig()
         else if (!strcmp(k, "HandZ")) g_HandOff[2] = (float)atof(v);
         else if (!strcmp(k, "BoltBack")) g_BoltBack = (float)atof(v);
         else if (!strncmp(k, "BoltDir", 7) && k[7] >= '0' && k[7] <= '9') { int t = atoi(k + 7); float a, b, c; if (t >= 0 && t < 64 && sscanf(v, "%f,%f,%f", &a, &b, &c) == 3) { float l = sqrtf(a*a + b*b + c*c); if (l > 1e-4f) { g_BoltDirT[t][0] = a/l; g_BoltDirT[t][1] = b/l; g_BoltDirT[t][2] = c/l; g_BoltDirHas[t] = true; } } }
-        else if ((!strncmp(k, "MagOut1", 7) || !strncmp(k, "MagOut2", 7) || !strncmp(k, "MagIn1", 6) || !strncmp(k, "MagIn2", 6) || !strncmp(k, "BoltAt", 6)) && k[(k[3] == 'O') ? 7 : 6] >= '0' && k[(k[3] == 'O') ? 7 : 6] <= '9')
-        {
-            int idx = !strncmp(k, "MagOut1", 7) ? 0 : !strncmp(k, "MagOut2", 7) ? 1 : !strncmp(k, "MagIn1", 6) ? 2 : !strncmp(k, "MagIn2", 6) ? 3 : 4;
-            const char* d = k + ((idx == 0 || idx == 1) ? 7 : 6);
-            if (*d >= '0' && *d <= '9') { int t = atoi(d); if (t >= 0 && t < 64) g_TimeT[t][idx] = (float)atof(v); }
-        }
         else if (!strncmp(k, "BoltBack", 8) && k[8] >= '0' && k[8] <= '9') { int t = atoi(k + 8); if (t >= 0 && t < 64) g_BoltBackT[t] = (float)atof(v); }
         else if (!strncmp(k, "MagDrop", 7) && k[7] >= '0' && k[7] <= '9') { int t = atoi(k + 7); if (t >= 0 && t < 64) g_MagDropT[t] = (float)atof(v); }
         else if (!strcmp(k, "LockOpenTypes")) { g_LockTypes.clear(); const char* q = v; while (*q) { g_LockTypes.push_back(atoi(q)); while (*q && *q != ',') ++q; if (*q == ',') ++q; } }
         else if (!strcmp(k, "SlowTypes")) { g_SlowTypes.clear(); const char* q = v; while (*q) { g_SlowTypes.push_back(atoi(q)); while (*q && *q != ',') ++q; if (*q == ',') ++q; } }
         else if (!strcmp(k, "BoltAt")) g_BoltAt = (float)atof(v);
         else if (!strcmp(k, "BoltAtPartial")) g_BoltAtPartial = (float)atof(v);
-        else if (!strcmp(k, "LatchAngle")) g_LatchAngle = (float)atof(v);
-        else if (!strcmp(k, "BarrelAngle")) g_BarrelAngle = (float)atof(v);
-        else if (!strcmp(k, "BarrelOpen1")) g_BarrelOpen1 = (float)atof(v);
-        else if (!strcmp(k, "BarrelOpen2")) g_BarrelOpen2 = (float)atof(v);
-        else if (!strcmp(k, "BarrelClose1")) g_BarrelClose1 = (float)atof(v);
-        else if (!strcmp(k, "BarrelClose2")) g_BarrelClose2 = (float)atof(v);
         else if (!strcmp(k, "LeverAngle")) g_LeverAngle = (float)atof(v);
         else if (!strcmp(k, "HammerAngle")) g_HammerAngle = (float)atof(v);
         else if (!strcmp(k, "FireBoltStart")) g_FireBoltStart = (float)atof(v);
@@ -366,9 +330,7 @@ static void AddGroups()
             if (*g_NumDefs >= DEF_MAX - 1) { LOGE("definition table full"); continue; }
             size_t la = strlen(a);
             bool bad = la >= 3 && !strcasecmp(a + la - 3, "bad");
-            std::string tname = bad ? g_TemplateBad : g_Template;
-            for (auto& gt : g_GroupTemplate) if (!strcasecmp(gt.first.c_str(), a)) tname = gt.second;
-            int ti = FindDef(tname.c_str());
+            int ti = FindDef((bad ? g_TemplateBad : g_Template).c_str());
             unsigned type = 7; void* descs = g_StdDescs;
             if (ti >= 0)
             {
@@ -376,8 +338,8 @@ static void AddGroups()
                 type = *(unsigned*)(t + 0x20);
                 descs = *(void**)(t + 0x30);
             }
-            else LOGE("template group '%s' not found, using the default table", tname.c_str());
-            LOGI("  descriptor table for '%s' copied from '%s': %p", a, tname.c_str(), descs);
+            else LOGE("template group '%s' not found, using the default table", (bad ? g_TemplateBad : g_Template).c_str());
+            LOGI("  descriptor table for '%s' copied from '%s': %p", a, (bad ? g_TemplateBad : g_Template).c_str(), descs);
             cur = g_AddDef(a, b, type, (unsigned)n, descs);
             skip = false; ++added;
             LOGI("group '%s' block '%s' anims=%d -> id %d", a, b, n, FindDef(a));
@@ -392,7 +354,7 @@ static CreateGroups_t g_CreateGroupsOrig = nullptr;
 static bool g_Done = false;
 static void CreateGroups_hook(void* self)
 {
-    if (!g_AkAnim && !g_AnimAny) { g_CreateGroupsOrig(self); return; }   // animations off: do not add any group (other mods add their own)
+    if (!g_AkAnim) { g_CreateGroupsOrig(self); return; }   // animations off: do not add any group (other mods add their own)
     if (!g_Done)
     {
         g_Done = true;
@@ -401,7 +363,7 @@ static void CreateGroups_hook(void* self)
     AddGroups();          // skips groups that are already defined
     g_CreateGroupsOrig(self);
     static int diag = 0;
-    if (diag++ < 0 && g_GetBlock && g_GetAnim && g_GetAssoc)
+    if (diag++ < 3 && g_GetBlock && g_GetAnim && g_GetAssoc)
     {
         void* blk = g_GetBlock("AR15");
         char hex[200] = {0}; int o = 0;
@@ -411,7 +373,7 @@ static void CreateGroups_hook(void* self)
         for (auto n : names)
             LOGI("DIAG %s: hierarchy=%p  assoc139=%p assoc140=%p", n, blk ? g_GetAnim(n, blk) : nullptr, g_GetAssoc(139, n), g_GetAssoc(140, n));
     }
-    static bool dumped = true;
+    static bool dumped = false;
     if (!dumped)
     {
         dumped = true;
@@ -435,30 +397,23 @@ static LoadWeaponData_t g_LoadWeaponDataOrig = nullptr;
 static void LoadWeaponData_hook()
 {
     g_LoadWeaponDataOrig();
-    if (!g_GetWeaponInfo || (!g_AkAnim && !g_AnimAny)) return;
+    if (!g_GetWeaponInfo || !g_AkAnim) return;
     static int calls = 0; ++calls;
-    for (int type = 0; type < 64; ++type)
+    for (int skill = 0; skill < 3; ++skill)
     {
-        std::string gGood, gPoor;
-        if (!g_AnimGrp[type].empty()) { gGood = g_AnimGrp[type]; gPoor = g_AnimGrpPoor[type]; }
-        else if (g_AkAnim && type == g_AkType) { gGood = g_AkGroup; gPoor = g_AkGroupPoor; }
-        else continue;
-        for (int skill = 0; skill < 3; ++skill)
+        uint8_t* wi = (uint8_t*)g_GetWeaponInfo(g_AkType, (int8_t)skill);
+        if (!wi) continue;
+        char buf[512]; int o = 0;
+        for (int i = 0; i < 0x70; i += 4) o += snprintf(buf + o, sizeof(buf) - o, "%02x:%d ", i, *(int*)(wi + i));
+        if (calls == 1) LOGI("weapon %d skill %d (%p) words: %s", g_AkType, skill, (void*)wi, buf);
+        const std::string& gname = (skill == 0) ? g_AkGroupPoor : g_AkGroup;
+        int id = FindDef(gname.c_str());
+        if (g_AkOffset > 0 && id >= 0)
         {
-            uint8_t* wi = (uint8_t*)g_GetWeaponInfo(type, (int8_t)skill);
-            if (!wi) continue;
-            char buf[512]; int o = 0;
-            for (int i = 0; i < 0x70; i += 4) o += snprintf(buf + o, sizeof(buf) - o, "%02x:%d ", i, *(int*)(wi + i));
-            if (calls == 1) LOGI("weapon %d skill %d (%p) words: %s", type, skill, (void*)wi, buf);
-            const std::string& gname = (skill == 0) ? gPoor : gGood;
-            int id = FindDef(gname.c_str());
-            if (g_AkOffset > 0 && id >= 0)
-            {
-                LOGI("  weapon %d skill %d: +0x%x was %d, now %d (group '%s')", type, skill, g_AkOffset, *(int*)(wi + g_AkOffset), id, gname.c_str());
-                *(int*)(wi + g_AkOffset) = id;
-            }
-            else LOGI("  weapon %d skill %d: group '%s' not defined yet, left as it is", type, skill, gname.c_str());
+            LOGI("  skill %d: +0x%x was %d, now %d (group '%s')", skill, g_AkOffset, *(int*)(wi + g_AkOffset), id, gname.c_str());
+            *(int*)(wi + g_AkOffset) = id;
         }
+        else LOGI("  skill %d: group '%s' not defined yet, AK left as it is", skill, gname.c_str());
     }
 }
 
@@ -493,7 +448,7 @@ static FindGroundZ_t g_FindGroundZ = nullptr;
 static uint32_t* g_TimerMs = nullptr;
 static PedRender_t g_PedRenderOrig = nullptr;
 
-struct Parts { void* clump = nullptr; void* root = nullptr; void *mag = nullptr, *bolt = nullptr, *drop = nullptr, *lhand = nullptr, *dropF[8] = {0}; int nDrop = 0; float magP[3] = {0}, boltP[3] = {0}; float magR[9] = {1,0,0,0,1,0,0,0,1}, boltR[9] = {1,0,0,0,1,0,0,0,1}; void* extra[4] = {0}; float extraP[4][3] = {{0}}; float extraR[4][9] = {{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1}}; int extraRole[4] = {0,0,0,0}; int nExtra = 0; void* barrel = nullptr; float barrelP[3] = {0}, barrelR[9] = {1,0,0,0,1,0,0,0,1}; void* latch = nullptr; float latchP[3] = {0}; };
+struct Parts { void* clump = nullptr; void* root = nullptr; void *mag = nullptr, *bolt = nullptr, *drop = nullptr, *lhand = nullptr, *dropF[8] = {0}; int nDrop = 0; float magP[3] = {0}, boltP[3] = {0}; float magR[9] = {1,0,0,0,1,0,0,0,1}, boltR[9] = {1,0,0,0,1,0,0,0,1}; void* extra[4] = {0}; float extraP[4][3] = {{0}}; float extraR[4][9] = {{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1},{1,0,0,0,1,0,0,0,1}}; int extraRole[4] = {0,0,0,0}; int nExtra = 0; };
 static Parts g_P;
 static int g_LastType = -1; static void* g_LastClump = nullptr;
 static bool g_FpsOn = false;
@@ -512,8 +467,6 @@ static void CollectFrame(void* f, Parts* p)
         if (!strncmp(nm, "magdrop", 7) && p->nDrop < 8) { p->dropF[p->nDrop++] = f; if (!p->drop) p->drop = f; }
         if ((!strcmp(nm, "pump_semiauto") || !strcmp(nm, "charging_handle") || !strcmp(nm, "cocking_handle") || !strcmp(nm, "bolt_cover") || !strcmp(nm, "pump") || !strcmp(nm, "thingy")) && p->nExtra < 4)   // extra parts that ride with the bolt (top cover / cocking handle)
         { int k = p->nExtra++; p->extraRole[k] = (!strcmp(nm, "pump") && m[12] > 0.15f) ? 1 : (!strcmp(nm, "pump") && fabsf(m[12]) > 0.01f) ? 2 : 0; p->extra[k] = f; memcpy(p->extraP[k], m + 12, 12); memcpy(p->extraR[k], m, 12); memcpy(p->extraR[k] + 3, m + 4, 12); memcpy(p->extraR[k] + 6, m + 8, 12); }
-        if (!p->latch && !strcmp(nm, "latch")) { p->latch = f; memcpy(p->latchP, m + 12, 12); }
-        if (!p->barrel && !strcmp(nm, "barrel")) { p->barrel = f; memcpy(p->barrelP, m + 12, 12); memcpy(p->barrelR, m, 12); memcpy(p->barrelR + 3, m + 4, 12); memcpy(p->barrelR + 6, m + 8, 12); }
         if (!p->bolt && !strcmp(nm, "bolt"))     { p->bolt = f; memcpy(p->boltP, m + 12, 12); memcpy(p->boltR, m, 12); memcpy(p->boltR + 3, m + 4, 12); memcpy(p->boltR + 6, m + 8, 12); }
     }
     g_ForChildren(f, CollectCb, p);
@@ -577,7 +530,7 @@ static void Animate(void* ped, const uint8_t* wp, int state)
         if (*tf < want && *tf + 20000 > want) *tf = want;
     }
     if (state != 2) gStart = 0;
-    if (reloadActive && state != 2 && now - lastIn2 > 200) { reloadActive = false; if (!racked) { float pe = reloadDur > 0 ? (float)(now - reloadStart) / reloadDur : 1.f; LOGI("reload ended before the slide rack (p=%.2f, BoltAt=%.2f)", pe, g_eBoltAt); } }
+    if (reloadActive && state != 2 && now - lastIn2 > 200) { reloadActive = false; if (!racked) { float pe = reloadDur > 0 ? (float)(now - reloadStart) / reloadDur : 1.f; LOGI("reload ended before the slide rack (p=%.2f, BoltAt=%.2f)", pe, g_BoltAt); } }
     bool reloading = reloadActive;
     if (reloading && g_EffSpeed != 1.f && g_GetAssocId)                          // slow the reload animation down
     {
@@ -592,7 +545,7 @@ static void Animate(void* ped, const uint8_t* wp, int state)
     }
     float p = 0;
     if (reloading) { p = reloadDur > 0 ? (float)(now - reloadStart) / reloadDur : 1.f; if (p > 1) p = 1; }
-    if (reloading && !racked && p >= (wasEmpty ? g_eBoltAt : fminf(g_eBoltAt, g_BoltAtPartial))) { racked = true; rackTime = now; LOGI("slide rack at p=%.2f (reload %.0f ms, wasEmpty=%d)", p, reloadDur, (int)wasEmpty); }
+    if (reloading && !racked && p >= (wasEmpty ? g_BoltAt : fminf(g_BoltAt, g_BoltAtPartial))) { racked = true; rackTime = now; LOGI("slide rack at p=%.2f (reload %.0f ms, wasEmpty=%d)", p, reloadDur, (int)wasEmpty); }
     float bolt = Profile(shotTime ? (float)(now - shotTime) : 100000.f, g_FireBoltStart, g_FireBoltHold, g_FireBoltEnd);
     if (rackTime)
     {
@@ -629,28 +582,27 @@ static void Animate(void* ped, const uint8_t* wp, int state)
                     haveHand = true;
                 }
             }
-            { static uint32_t loggedFor = 0; if (loggedFor != reloadStart) { loggedFor = reloadStart; LOGI("hand follow: %s (GetBonePosition=%p fps=%d)", haveHand ? "ON (left hand bone 34 found)" : "OFF", (void*)g_GetBonePos, (int)g_FpsOn); } }
-            if (p >= g_eMO1 && p < g_eMO2 && haveHand)       // the left hand grabs the magazine and pulls it out
+            if (p >= g_MagOut1 && p < g_MagOut2 && haveHand)       // the left hand grabs the magazine and pulls it out
             {
-                float t = (p - g_eMO1) / (g_eMO2 - g_eMO1);          // first straight out of the magazine well, then to the hand
+                float t = (p - g_MagOut1) / (g_MagOut2 - g_MagOut1);          // first straight out of the magazine well, then to the hand
                 float below[3] = { g_P.magP[0] - g_P.magR[6] * g_MagDropEff, g_P.magP[1] - g_P.magR[7] * g_MagDropEff, g_P.magP[2] - g_P.magR[8] * g_MagDropEff };   // slide along the magazine's own long axis
                 if (t < 0.5f) { float u2 = Smooth(t * 2); for (int j = 0; j < 3; ++j) pos[j] = g_P.magP[j] + (below[j] - g_P.magP[j]) * u2; }
                 else { float u2 = Smooth((t - 0.5f) * 2); for (int j = 0; j < 3; ++j) pos[j] = below[j] + (hl[j] - below[j]) * u2; }
             }
-            else if (p >= g_eMI1 && p < g_eMI2 && haveHand)    // new magazine appears in the hand, then goes into the weapon
+            else if (p >= g_MagIn1 && p < g_MagIn2 && haveHand)    // new magazine appears in the hand, then goes into the weapon
             {
-                float s2 = (p - g_eMI1) / (g_eMI2 - g_eMI1);             // in the hand, then below the well, then straight up into it
+                float s2 = (p - g_MagIn1) / (g_MagIn2 - g_MagIn1);             // in the hand, then below the well, then straight up into it
                 float below[3] = { g_P.magP[0] - g_P.magR[6] * g_MagDropEff, g_P.magP[1] - g_P.magR[7] * g_MagDropEff, g_P.magP[2] - g_P.magR[8] * g_MagDropEff };   // slide along the magazine's own long axis
                 if (s2 < 0.30f) { for (int j = 0; j < 3; ++j) pos[j] = hl[j]; }
                 else if (s2 < 0.65f) { float u2 = Smooth((s2 - 0.30f) / 0.35f); for (int j = 0; j < 3; ++j) pos[j] = hl[j] + (below[j] - hl[j]) * u2; }
                 else { float u2 = Smooth((s2 - 0.65f) / 0.35f); for (int j = 0; j < 3; ++j) pos[j] = below[j] + (g_P.magP[j] - below[j]) * u2; }
             }
-            else if (p >= g_eMO1 && p < g_eMO2) pos[2] -= g_MagDropEff * Smooth((p - g_eMO1) / (g_eMO2 - g_eMO1));
-            else if (p >= g_eMO2 && p < g_eMI1) { if (!g_GetBonePos) pos[2] -= g_MagDropEff; fallingNow = true; hideMag = g_P.drop != nullptr; }
-            else if (p >= g_eMI1 && p < g_eMI2 && !haveHand) pos[2] -= g_MagDropEff * (1 - Smooth((p - g_eMI1) / (g_eMI2 - g_eMI1)));
+            else if (p >= g_MagOut1 && p < g_MagOut2) pos[2] -= g_MagDropEff * Smooth((p - g_MagOut1) / (g_MagOut2 - g_MagOut1));
+            else if (p >= g_MagOut2 && p < g_MagIn1) { if (!g_GetBonePos) pos[2] -= g_MagDropEff; fallingNow = true; hideMag = g_P.drop != nullptr; }
+            else if (p >= g_MagIn1 && p < g_MagIn2 && !haveHand) pos[2] -= g_MagDropEff * (1 - Smooth((p - g_MagIn1) / (g_MagIn2 - g_MagIn1)));
         }
         void* tgt = g_P.drop ? g_P.drop : g_P.mag;
-        bool simulate = g_P.drop ? ((reloading && p >= g_eMO2 && !(released && simDone)) || simActive) : fallingNow;
+        bool simulate = g_P.drop ? ((reloading && p >= g_MagOut2 && !(released && simDone)) || simActive) : fallingNow;
         if (simulate && g_GetLTM && g_P.root)
         {
             float* ltm = g_GetLTM(g_P.mag);                     // magazine world pose right now (still sitting at the bottom of its slide)
@@ -722,24 +674,8 @@ static void Animate(void* ped, const uint8_t* wp, int state)
         if (hideMag) { const float hs[9] = { 1e-4f, 0, 0, 0, 1e-4f, 0, 0, 0, 1e-4f }; SetFrame(g_P.mag, hs, pos); }
         else if (!(fallingNow && !g_P.drop && simulate))
         {
-            if (!g_P.drop && p >= g_eMI1) released = false;
+            if (!g_P.drop && p >= g_MagIn1) released = false;
             SetFrame(g_P.mag, g_P.magR, pos);
-        }
-    }
-    // ---- break-action barrels (sawn-off): hinge open during the reload, shut again before it ends
-    if (g_P.barrel)
-    {
-        float o = 0.f;
-        if (reloading) o = fminf(Smooth(fminf(fmaxf((p - g_BarrelOpen1) / (g_BarrelOpen2 - g_BarrelOpen1), 0.f), 1.f)), 1.f - Smooth(fminf(fmaxf((p - g_BarrelClose1) / (g_BarrelClose2 - g_BarrelClose1), 0.f), 1.f)));
-        float a = g_BarrelAngle * 0.0174533f * o, c = cosf(a), sn = sinf(a);
-        float R[9];
-        for (int r = 0; r < 3; r++) { const float* v = g_P.barrelR + r * 3; R[r*3] = c * v[0] + sn * v[2]; R[r*3+1] = v[1]; R[r*3+2] = -sn * v[0] + c * v[2]; }
-        SetFrame(g_P.barrel, R, g_P.barrelP);
-        if (g_P.latch)                                                           // top lever swings aside while the barrels are open
-        {
-            float la = g_LatchAngle * 0.0174533f * o, lc = cosf(la), ls = sinf(la);
-            const float LR[9] = { lc, ls, 0, -ls, lc, 0, 0, 0, 1 };
-            SetFrame(g_P.latch, LR, g_P.latchP);
         }
     }
     // ---- bolt
@@ -914,6 +850,8 @@ static void PedRender_hook(void* ped)
             {
                 void* rootNow = *(void**)((uint8_t*)clump + 8);
                 if (g_LastType != type || g_LastClump != clump || g_P.root != rootNow) LOGI("weapon in hand: type %d state %d slot %d clump %p", type, state, (int)slot, clump);
+                if (g_GetAssoc && (type == 30 || type == 31)) { static int wd = 0; if (wd++ < 6) { static const char* nn[] = { "AR15_fire", "AR15_crouchfire", "AR15_load", "AR15_crouchload", "AR15_fire_poor" };
+                    for (auto n : nn) LOGI("DIAG weapon %d: assoc(139,%s)=%p assoc(140,%s)=%p", type, n, g_GetAssoc(139, n), n, g_GetAssoc(140, n)); } }
                 if (g_P.clump != clump || g_LastType != type || g_P.root != rootNow)   // a new weapon can reuse the old clump's address, so type and root frame count too
                 {
                     g_P = Parts(); g_P.clump = clump;
@@ -926,20 +864,16 @@ static void PedRender_hook(void* ped)
                         g_P.nExtra--;
                     }
                     { FindHand fh; void* pc = *(void**)((uint8_t*)ped + 0x20); void* pr = pc ? *(void**)((uint8_t*)pc + 8) : nullptr; FindHandIn(pr, &fh); g_P.lhand = fh.res; }
-                    LOGI("weapon type %d parts: magazine=%p bolt=%p magdrops=%d (lhand frame %p is not used) extra=%d barrel=%p latch=%p", type, g_P.mag, g_P.bolt, g_P.nDrop, g_P.lhand, g_P.nExtra, g_P.barrel, g_P.latch);
+                    LOGI("weapon type %d parts: magazine=%p bolt=%p magdrops=%d lhand=%p extra=%d", type, g_P.mag, g_P.bolt, g_P.nDrop, g_P.lhand, g_P.nExtra);
                 }
                 g_LastType = type; g_LastClump = clump;
-                if (g_P.mag || g_P.bolt || g_P.barrel)           // any weapon whose model has a "magazine" or "bolt" part
+                if (g_P.mag || g_P.bolt)                         // any weapon whose model has a "magazine" or "bolt" part
                 {
                     bool slow = false; for (int t : g_SlowTypes) if (t == type) slow = true;
                     g_EffSpeed = slow ? g_ReloadSpeed : 1.0f; g_EffExtend = slow ? g_ExtendReload : 0;
                     g_BoltDirCur = (type >= 0 && type < 64 && g_BoltDirHas[type]) ? g_BoltDirT[type] : nullptr;
                     g_LockCur = false; for (int t : g_LockTypes) if (t == type) g_LockCur = true;
                     g_BoltBackCur = (type >= 0 && type < 64) ? g_BoltBackT[type] : 0.f;
-                    { const float* tt = (type >= 0 && type < 64) ? g_TimeT[type] : nullptr;
-                      g_eMO1 = (tt && tt[0] > 0) ? tt[0] : g_MagOut1; g_eMO2 = (tt && tt[1] > 0) ? tt[1] : g_MagOut2;
-                      g_eMI1 = (tt && tt[2] > 0) ? tt[2] : g_MagIn1;  g_eMI2 = (tt && tt[3] > 0) ? tt[3] : g_MagIn2;
-                      g_eBoltAt = (tt && tt[4] > 0) ? tt[4] : g_BoltAt; }
                     g_MagDropEff = (type >= 0 && type < 64 && g_MagDropT[type] > 0.f) ? g_MagDropT[type] : g_MagDrop;
                     g_FpPed = ped;
                     Animate(ped, wp, state);
