@@ -349,6 +349,27 @@ static void AddGroups()
     LOGI("definitions after: %d (added %d)", *g_NumDefs, added);
 }
 
+// The game allocates ms_aAnimAssocGroups as new CAnimBlendAssocGroup[numDefs] (32 bytes each, count cookie at -8)
+// BEFORE our groups are added, so ids 139/140 fall outside it. Enlarge it to the new definition count.
+static void EnsureGroupsCapacity()
+{
+    static uint8_t** pGroups = (uint8_t**)ResolveExact("_ZN12CAnimManager19ms_aAnimAssocGroupsE");
+    if (!pGroups || !*pGroups || !g_NumDefs) return;
+    uint8_t* old = *pGroups;
+    long oldN = *(long*)(old - 8);
+    long need = *g_NumDefs;
+    if (oldN >= need || oldN <= 0 || oldN > 1000) return;
+    uint8_t* mem = (uint8_t*)malloc(8 + 32 * (size_t)need);
+    if (!mem) return;
+    *(long*)mem = need;
+    uint8_t* nw = mem + 8;
+    memset(nw, 0, 32 * (size_t)need);
+    memcpy(nw, old, 32 * (size_t)oldN);
+    for (long i = oldN; i < need; ++i) { *(int*)(nw + i * 32 + 0x18) = -1; *(int*)(nw + i * 32 + 0x1c) = -1; }
+    *pGroups = nw;
+    LOGI("groups array enlarged %ld -> %ld entries", oldN, need);
+}
+
 typedef void (*CreateGroups_t)(void*);
 static CreateGroups_t g_CreateGroupsOrig = nullptr;
 static bool g_Done = false;
@@ -361,6 +382,7 @@ static void CreateGroups_hook(void* self)
         for (auto& b : g_Blocks) LoadBlock(b);
     }
     AddGroups();          // skips groups that are already defined
+    EnsureGroupsCapacity();
     g_CreateGroupsOrig(self);
     static int diag = 0;
     if (diag++ < 3 && g_GetBlock && g_GetAnim && g_GetAssoc)
