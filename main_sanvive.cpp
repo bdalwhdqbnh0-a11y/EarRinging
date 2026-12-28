@@ -373,6 +373,21 @@ static void CreateGroups_hook(void* self)
         for (auto n : names)
             LOGI("DIAG %s: hierarchy=%p  assoc139=%p assoc140=%p", n, blk ? g_GetAnim(n, blk) : nullptr, g_GetAssoc(139, n), g_GetAssoc(140, n));
     }
+    {
+        static int gd = 0;
+        static void** pGroups = (void**)ResolveExact("_ZN12CAnimManager19ms_aAnimAssocGroupsE");
+        if (gd++ < 2 && pGroups && *pGroups && g_GetAssoc)
+        {
+            static const int ids[] = { 13, 25, 26, 139, 140 };
+            for (int id : ids)
+            {
+                uint8_t* g = (uint8_t*)*pGroups + (size_t)id * 32; char hex[200] = {0}; int o = 0;
+                for (int i = 0; i < 32; i += 4) o += snprintf(hex + o, sizeof(hex) - o, "%02x:%08x ", i, *(uint32_t*)(g + i));
+                LOGI("DIAG group %d raw: %s", id, hex);
+            }
+            LOGI("DIAG assoc(25,RIFLE_fire)=%p assoc(13,colt45_fire)=%p assoc(26,RIFLE_fire_poor)=%p", g_GetAssoc(25, "RIFLE_fire"), g_GetAssoc(13, "colt45_fire"), g_GetAssoc(26, "RIFLE_fire_poor"));
+        }
+    }
     static bool dumped = false;
     if (!dumped)
     {
