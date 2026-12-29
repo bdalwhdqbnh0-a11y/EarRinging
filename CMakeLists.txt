@@ -95,3 +95,13 @@ if(ENBLOOK_SRC)
 else()
   message(STATUS "ENBLook source not found - ENBLook skipped")
 endif()
+
+# --- GunHeat (weapon heat: more muzzle smoke the longer you shoot) ---
+if(EXISTS ${CMAKE_SOURCE_DIR}/main_gunheat.cpp)
+  add_library(GunHeat SHARED main_gunheat.cpp ${AML_SOURCES})
+  target_include_directories(GunHeat PRIVATE ${CMAKE_SOURCE_DIR}/include)
+  target_compile_options(GunHeat PRIVATE -O2 -Wno-unused-function)
+  target_link_libraries(GunHeat log dl m)
+else()
+  message(STATUS "main_gunheat.cpp not found - GunHeat skipped")
+endif()
