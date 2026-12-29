@@ -157,6 +157,24 @@ static void (*TimerUpdate_orig)() = nullptr;
 // Fx_c::AddSparks(this, CVector& pos, CVector& dir, float force, int count, CVector across, uint8 blur, float spread, float life)
 static void (*g_AddSparks)(void*, CVec&, CVec&, float, int, CVec, unsigned char, float, float) = nullptr;
 static int g_SparkLog = 0;
+// bigger, longer smoke ("gunsmoke_hot", loaded by CombatFX from CombatFX/effects/gunsmoke_hot/); falls back to the game's own muzzle smoke
+static uint8_t* g_FxMan = nullptr;
+static void* (*g_CreateFx)(void*, char*, void*, void*, unsigned char) = nullptr;
+static void* (*g_FindBP)(void*, char*) = nullptr;
+static void (*g_PlayAndKill)(void*) = nullptr;
+static int g_HotLog = 0, g_HotFallback = 0;
+static bool HotPuff(const CVec& pos)
+{
+    if (!g_FxMan || !g_CreateFx || !g_FindBP || !g_PlayAndKill) return false;
+    static char name[] = "gunsmoke_hot";
+    if (!g_FindBP(g_FxMan, name)) return false;
+    CVec p = pos;
+    void* fx = g_CreateFx(g_FxMan, name, &p, nullptr, 0);
+    if (!fx) return false;
+    g_PlayAndKill(fx);
+    if (g_HotLog++ < 3) LOGI("hot smoke created at %.1f %.1f %.1f", p.x, p.y, p.z);
+    return true;
+}
 static void Sparks(void* fx, const CVec& pos, const CVec& dir, float heat)
 {
     if (!g_AddSparks || g_Sparks <= 0) return;
@@ -209,7 +227,11 @@ static void Gunshot_hook(void* fx, void* ent, CVec* pos, CVec* dir, bool flash)
     if (g_Heat > g_MinHeat && g_MaxPuffs > 0)
     {
         int n = (int)((g_Heat - g_MinHeat) / (1.0f - g_MinHeat) * g_MaxPuffs + 0.5f);
-        for (int i = 0; i < n; ++i) { Gunshot_orig(fx, ent, pos, dir, false); ++g_Puffs; }
+        for (int i = 0; i < n; ++i)
+        {
+            if (!HotPuff(*pos)) { if (g_HotFallback++ < 1) LOGI("gunsmoke_hot not available - using the game's smoke"); Gunshot_orig(fx, ent, pos, dir, false); }
+            ++g_Puffs;
+        }
     }
 }
 
@@ -233,7 +255,7 @@ static void Tick()
             g_LastPuff = now;
             CVec pp = EntityPos(pl);
             CVec pos = { pp.x + g_Off.x, pp.y + g_Off.y, pp.z + g_Off.z }, dir = g_ShotDir;
-            Gunshot_orig(g_Fx, pl, &pos, &dir, false);
+            if (!HotPuff(pos)) Gunshot_orig(g_Fx, pl, &pos, &dir, false);
             ++g_Puffs;
             if (g_Puffs <= 3) LOGI("lingering smoke puff (heat %.2f)", g_Heat);
         }
@@ -258,6 +280,11 @@ extern "C" __attribute__((visibility("default"))) void OnModLoad()
     g_Now = (uint32_t*)ResolveExact("_ZN6CTimer22m_snTimeInMillisecondsE");
     if (!g_FindPlayer || !g_Now) { LOGE("FindPlayerPed or CTimer missing: mod stopped"); return; }
     *(void**)&g_AddSparks = (void*)ResolveExact("_ZN4Fx_c9AddSparksER7CVectorS1_fiS0_hff");
+    g_FxMan = (uint8_t*)ResolveExact("g_fxMan");
+    *(void**)&g_CreateFx = (void*)ResolveExact("_ZN11FxManager_c14CreateFxSystemEPcP5RwV3dP11RwMatrixTagh");
+    *(void**)&g_FindBP = (void*)ResolveExact("_ZN11FxManager_c14FindFxSystemBPEPc");
+    *(void**)&g_PlayAndKill = (void*)ResolveExact("_ZN10FxSystem_c11PlayAndKillEv");
+    LOGI("fx manager %p create %p find %p play %p", g_FxMan, (void*)g_CreateFx, (void*)g_FindBP, (void*)g_PlayAndKill);
     LOGI("AddSparks %s", g_AddSparks ? "found" : "NOT found - no sparks");
     if (!Install("_ZN4Fx_c14TriggerGunshotEP7CEntityR7CVectorS3_b", (void*)Gunshot_hook, &Gunshot_orig)) return;
     Install("_ZN6CTimer6UpdateEv", (void*)TimerUpdate_hook, &TimerUpdate_orig);
