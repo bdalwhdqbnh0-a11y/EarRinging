@@ -173,7 +173,7 @@ static uint32_t* g_Now = nullptr;           // CTimer::m_snTimeInMilliseconds (s
 static void* g_Fx = nullptr;                // Fx_c object (first argument of TriggerGunshot)
 static float g_Heat = 0.f;
 static uint32_t g_LastShot = 0, g_LastPuff = 0, g_LastTick = 0;
-static CVec g_Off = {0, 0, 0}, g_Dir = {0, 1, 0};   // muzzle position relative to the player, direction
+static CVec g_Off = {0, 0, 0}, g_ShotDir = {0, 1, 0};   // muzzle position relative to the player, direction
 static int g_Weapon = -1;
 static int g_Shots = 0, g_Puffs = 0;
 
@@ -202,7 +202,7 @@ static void Gunshot_hook(void* fx, void* ent, CVec* pos, CVec* dir, bool flash)
     g_Heat = std::min(1.0f, g_Heat + g_PerShot);
     g_LastShot = now; g_LastPuff = now; g_Weapon = PlayerWeapon(pl);
     CVec pp = EntityPos(pl);
-    g_Off = CVec{ pos->x - pp.x, pos->y - pp.y, pos->z - pp.z }; g_Dir = *dir;
+    g_Off = CVec{ pos->x - pp.x, pos->y - pp.y, pos->z - pp.z }; g_ShotDir = *dir;
     ++g_Shots;
     Sparks(fx, *pos, *dir, g_Heat);
     if (g_Shots <= 3 || g_Shots % 50 == 0) LOGI("shot %d: weapon %d heat %.2f", g_Shots, g_Weapon, g_Heat);
@@ -232,7 +232,7 @@ static void Tick()
         {
             g_LastPuff = now;
             CVec pp = EntityPos(pl);
-            CVec pos = { pp.x + g_Off.x, pp.y + g_Off.y, pp.z + g_Off.z }, dir = g_Dir;
+            CVec pos = { pp.x + g_Off.x, pp.y + g_Off.y, pp.z + g_Off.z }, dir = g_ShotDir;
             Gunshot_orig(g_Fx, pl, &pos, &dir, false);
             ++g_Puffs;
             if (g_Puffs <= 3) LOGI("lingering smoke puff (heat %.2f)", g_Heat);
